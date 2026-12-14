@@ -7,6 +7,7 @@ build/
 dist/
 # project outputs at the repository root only (never the biomorphic/library package)
 /work/
+/photos/
 /verify_out/
 /library/
 .playwright/

@@ -16,7 +16,21 @@ Think of the drawing as a map of countries whose borders are drawn in black ink.
 6. **Review.** Tap a region and its mirror twin selects with it. Twins are found on the fold: each region is compared with the region it lands on, allowing a small nudge, by shape overlap and colour. Merge a few by hand if you need to; the artist decides, nothing is committed automatically.
 7. **Library.** Each saved tile is one PNG of original colour + alpha, with immutable provenance (source hash, axis, region ids, bounding box, pipeline version) in SQLite, separate from artist-authored tags. Greyscale, outline-only and palette remap are view-time render modes, never stored.
 
-## Setup
+## Start
+
+Think of it as installing an app rather than running a script: one double-click sets it up, and after that it has its own icon.
+
+1. Install [Python](https://www.python.org/downloads/) 3.11 or newer, once.
+2. Double-click **`Start Biomorphic Composer.command`** (Mac) or **`Start Biomorphic Composer.bat`** (Windows) in this folder. The first run takes a few minutes: it installs what the app needs into `.venv/` here, puts a **Biomorphic Composer** icon on the Desktop, and opens the app in the browser. On a Mac, if the file is refused as "from an unidentified developer", right-click it and choose Open.
+3. From then on, open the app from the Desktop icon.
+
+The app opens on its **home screen**: drop a photo on it (or choose one, HEIC from an iPhone included) and it is processed and opened for review in about 15 seconds; the drawings you have added are listed below it. The house button at the top left of the review page leads back. **Quit** on the home screen stops the app; closing the browser tab leaves it running in the background, and the icon reopens it.
+
+Everything stays in this folder: `photos/` (the photos as you added them), `work/` (one session per photo) and `library/` (the saved tiles).
+
+From a terminal the same thing is `biomorphic start` (add `--lan` to reach it from a phone or tablet on the same Wi-Fi: the home screen then shows the address, and "Add to Home Screen" on the phone gives it an icon there too; anyone on that network can use the app while it runs) and `biomorphic install-icon` writes the Desktop icon again.
+
+## Setup for development
 
 Python 3.11 or newer.
 
@@ -28,7 +42,9 @@ python3 -m venv .venv
 
 If Playwright cannot find a browser, point `PLAYWRIGHT_CHROMIUM_EXECUTABLE` at a Chromium binary.
 
-## Run
+## Run from the command line
+
+The same steps the home screen does, one at a time:
 
 ```bash
 # 1. decompose a photo into a session directory (work/IMG_2295); --debug also writes overlays
@@ -65,7 +81,9 @@ On a phone the page is one column with the slider and buttons pinned to the bott
 biomorphic/pipeline   ingest, ink, axis, oversegment, merge, pairing, run, debug
 biomorphic/session.py shared core: merge tree cuts, level label maps, manual groups, region stats
 biomorphic/library    SQLite library (db.py), part names (naming.py) and render modes (render.py)
-biomorphic/server     stdlib HTTP server (app.py), the single-file page (static/index.html) and its fonts
+biomorphic/server     stdlib HTTP server (app.py), the home screen's back end (studio.py), the pages
+                      (static/index.html for review, static/home.html for the home screen), fonts and icons
+biomorphic/launcher.py  `start` (run in the background, open the browser) and `install-icon` (the Desktop icon)
 biomorphic/verify     the eight checks, ground-truth matching, contact sheet, UI drive, report
 samples/              the sample photo, the hand-made segmentation map and its curated labels
 docs/                 architecture contract, V1 brief, reel-derived behaviour spec
