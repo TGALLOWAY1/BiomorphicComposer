@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Biomorphic Composer</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-touch-180.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Biomorphic">
+<style>
+  /* The home screen: the same drafting-board page and tokens as the review page (index.html). */
+  @font-face { font-family: "Syne"; src: url("/static/syne.woff2") format("woff2"); font-weight: 600 800; font-display: swap; }
+  @font-face { font-family: "Recursive"; src: url("/static/recursive-sans.woff2") format("woff2"); font-weight: 300 800; font-display: swap; }
+  @font-face { font-family: "Recursive Mono"; src: url("/static/recursive-mono.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  :root {
+    --bg: #ebf0f4; --surface: #fafcfd; --stage: #f3f6f9; --ink: #162131; --muted: #5a6878; --line: #cbd5e0;
+    --grid: rgba(42, 84, 134, .09); --accent: #2a73b3; --mirror: #d98d12; --ok: #3f9a72; --err: #c0392b;
+    --press: #1f5f96; --on-accent: #f3f6f9;
+    --shadow: 0 1px 2px rgba(18, 33, 52, .07), 0 10px 28px rgba(18, 33, 52, .10);
+    --print: 0 2px 4px rgba(10, 20, 35, .18), 0 12px 26px rgba(10, 20, 35, .18);
+    --f-display: "Syne", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+    --f-body: "Recursive", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --f-mono: "Recursive Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b1118; --surface: #141c27; --stage: #0f1722; --ink: #e3e9f0; --muted: #8e9cae; --line: #26323f;
+      --grid: rgba(138, 174, 222, .075); --accent: #67abe4; --mirror: #f1ae45; --ok: #6cc79c; --err: #e5796b;
+      --press: #8cc2ef; --on-accent: #0f1722;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 12px 30px rgba(0, 0, 0, .35); --print: 0 2px 4px rgba(0, 0, 0, .5), 0 12px 26px rgba(0, 0, 0, .45); }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; }
+  body { min-height: 100dvh; color: var(--ink); font: 15px/1.45 var(--f-body); -webkit-tap-highlight-color: transparent;
+    background-color: var(--bg);
+    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 120px 120px; }
+  .mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+  .eyebrow { margin: 0; font-family: var(--f-mono); font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 14px 16px calc(28px + env(safe-area-inset-bottom)); display: grid; gap: 18px; }
+  .top-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 30px; }
+  .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+  .brand img { width: 26px; height: 26px; flex: none; }
+  .pill { flex: none; font-size: 12px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); white-space: nowrap; }
+  .pill.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
+  h1, h2 { margin: 0; font-family: var(--f-display); font-weight: 700; letter-spacing: -.01em; line-height: 1.1; }
+  h1 { font-size: 26px; }
+  h2 { font-size: 19px; }
+  .sub { margin: 0; color: var(--muted); }
+
+  /* ---- add a drawing */
+  #drop { background: var(--surface); border: 1.5px dashed var(--line); border-radius: 16px; box-shadow: var(--shadow);
+    padding: 26px 22px; display: grid; gap: 14px; justify-items: start; transition: border-color .12s, background-color .12s; }
+  #drop.over { border-color: var(--accent); border-style: solid; background: color-mix(in srgb, var(--accent) 7%, var(--surface)); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .btn { min-height: 44px; padding: 0 18px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.primary:hover { background: var(--press); border-color: var(--press); }
+  .btn:not(.primary):hover { border-color: var(--accent); }
+  .btn.quiet { min-height: 36px; padding: 0 14px; font-weight: 500; color: var(--muted); }
+  .tips { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 14px; }
+  .tips li::before { content: "· "; color: var(--accent); font-weight: 700; }
+  #jobs, #errors { display: grid; gap: 8px; width: 100%; }
+  #jobs:empty, #errors:empty { display: none; }
+  .job { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--stage); min-width: 0; }
+  .job .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .job .what { color: var(--muted); margin-left: auto; white-space: nowrap; font-size: 13px; }
+  .spin { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 2.4s; } }
+  .msg { margin: 0; padding: 10px 12px; border-radius: 10px; width: 100%; border: 1px solid color-mix(in srgb, var(--err) 45%, var(--line));
+    color: var(--err); background: color-mix(in srgb, var(--err) 6%, var(--surface)); }
+  .msg b { font-weight: 700; }
+
+  /* ---- drawings */
+  .head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  #grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); }
+  .card { display: grid; grid-template-rows: auto 1fr; gap: 0; text-align: left; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+    box-shadow: var(--shadow); overflow: hidden; min-width: 0; transition: transform .12s, border-color .12s; }
+  .card:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .card .pic { background: var(--stage); display: grid; place-items: center; padding: 12px; height: 190px; border-bottom: 1px solid var(--line); }
+  .card .pic img { max-width: 100%; max-height: 166px; display: block; box-shadow: var(--print); background: #fff; }
+  .card .txt { padding: 10px 12px 12px; display: grid; gap: 3px; min-width: 0; align-content: start; }
+  .card .nm { font-family: var(--f-display); font-weight: 700; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .mt { font-size: 12px; color: var(--muted); }
+  .card .warn { font-size: 12px; color: var(--mirror); font-weight: 600; }
+  .card .cur { font-size: 12px; color: var(--ok); font-weight: 600; }
+  #empty { padding: 22px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--muted); }
+
+  footer { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: space-between; color: var(--muted); font-size: 13px; padding-top: 4px; }
+  footer .where { min-width: 0; display: grid; gap: 2px; }
+  footer .where span { overflow-wrap: anywhere; }
+  #stopped { padding: 28px 22px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow); display: grid; gap: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top-row">
+    <div class="brand"><img src="/static/icon.svg" alt=""><p class="eyebrow">Biomorphic Composer</p></div>
+    <div id="lib" class="pill mono" hidden></div>
+  </header>
+
+  <main id="main" style="display:grid;gap:18px">
+    <section id="drop" aria-labelledby="add-h">
+      <h1 id="add-h">Add a drawing</h1>
+      <p class="sub">Drop a photo here or choose one. The app finds the parts and their mirror twins, then opens it for review.</p>
+      <div class="row">
+        <button class="btn primary" id="choose" type="button">Choose a photo</button>
+        <button class="btn" id="sample" type="button" hidden>Try the sample drawing</button>
+        <input id="file" type="file" accept="image/*,.heic,.heif" multiple hidden>
+      </div>
+      <ul class="tips">
+        <li>the whole drawing in frame</li>
+        <li>plain paper visible on every side</li>
+        <li>upright, at full resolution</li>
+      </ul>
+      <div id="jobs" aria-live="polite"></div>
+      <div id="errors" role="alert"></div>
+    </section>
+
+    <section aria-labelledby="list-h" style="display:grid;gap:12px">
+      <div class="head"><h2 id="list-h">Your drawings</h2><span class="sub mono" id="count"></span></div>
+      <div id="grid"></div>
+      <p id="empty" hidden>No drawings yet. Add a photo above and it appears here.</p>
+    </section>
+
+    <footer>
+      <div class="where">
+        <span id="phone" hidden>On a phone or tablet on this Wi-Fi: <b class="mono" id="phone-url"></b></span>
+        <span>Files are kept in <span class="mono" id="home-dir"></span></span>
+      </div>
+      <button class="btn quiet" id="quit" type="button">Quit</button>
+    </footer>
+  </main>
+
+  <section id="stopped" hidden>
+    <h1>Biomorphic Composer has stopped</h1>
+    <p class="sub">You can close this tab. Open the app from its icon to start it again.</p>
+  </section>
+</div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+let polling = null, autoOpen = null, stopped = false;
+
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  let j = null;
+  try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error((j && j.error) || `${r.status} ${r.statusText}`);
+  return j;
+}
+
+function showError(name, message) {
+  const p = el('p', 'msg');
+  if (name) { p.append(el('b', '', name), ': '); }
+  p.append(message);
+  $('errors').append(p);
+}
+
+function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
+
+function card(s) {
+  const b = el('button', 'card');
+  b.type = 'button';
+  b.dataset.session = s.name;
+  const pic = el('div', 'pic'), img = el('img');
+  img.src = s.thumb_url; img.alt = '';
+  pic.append(img);
+  const txt = el('div', 'txt');
+  txt.append(el('div', 'nm', s.name));
+  const bits = [];
+  if (s.n_fragments != null) bits.push(plural(s.n_fragments, 'fragment', 'fragments'));
+  bits.push(s.n_tiles ? `${s.n_tiles} saved` : 'none saved yet');
+  txt.append(el('div', 'mt mono', bits.join(' · ')));
+  if (s.created_at) txt.append(el('div', 'mt', new Date(s.created_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })));
+  if (s.low_symmetry) {
+    const w = el('div', 'warn', `halves match only ${Math.round(s.mirror_iou * 100)}%`);
+    w.title = 'The two sides of this drawing do not line up well. Check that the whole drawing is in the photo and that it is upright.';
+    txt.append(w);
+  }
+  if (s.current) txt.append(el('div', 'cur', 'open now'));
+  b.append(pic, txt);
+  b.setAttribute('aria-label', `Open ${s.name}`);
+  b.addEventListener('click', () => openSession(s.name));
+  return b;
+}
+
+function render(j) {
+  $('home-dir').textContent = j.home;
+  if (j.library) { $('lib').hidden = false; $('lib').textContent = `${plural(j.library.n_tiles, 'tile', 'tiles')} in library`; $('lib').classList.toggle('ok', j.library.n_tiles > 0); }
+  $('phone').hidden = !j.lan_url; $('phone-url').textContent = j.lan_url || '';
+  $('sample').hidden = !j.has_sample || j.jobs.length > 0;
+  $('grid').replaceChildren(...j.sessions.map(card));
+  $('empty').hidden = j.sessions.length > 0;
+  $('count').textContent = j.sessions.length ? String(j.sessions.length) : '';
+  $('jobs').replaceChildren(...j.jobs.map((job) => {
+    const row = el('div', 'job');
+    row.append(el('span', 'spin'), el('span', 'name', job.filename),
+      el('span', 'what mono', job.status === 'queued' ? 'waiting' : `finding the parts · ${Math.round(job.seconds)} s`));
+    return row;
+  }));
+  return j;
+}
+
+async function refresh() {
+  try { return render(await api('/api/home')); }
+  catch (e) { if (!stopped) showError('', 'The app is not answering. Open it again from its icon.'); return null; }
+}
+
+// while photos are being processed: redraw every second, report the ones that failed, open the one that finished
+const watching = new Map();      // job id -> file name
+async function watch() {
+  if (polling) return;
+  polling = true;
+  while (watching.size) {
+    await new Promise((r) => setTimeout(r, 1000));
+    for (const [id, name] of [...watching]) {
+      let job;
+      try { job = (await api(`/api/home/jobs/${id}`)).job; } catch (e) { watching.delete(id); continue; }
+      if (job.status === 'failed') { watching.delete(id); showError(name, job.error); if (autoOpen === id) autoOpen = null; }
+      if (job.status === 'done') {
+        watching.delete(id);
+        if (autoOpen === id) { await openSession(job.session); return; }
+      }
+    }
+    await refresh();
+  }
+  polling = false;
+}
+
+async function addPhotos(files) {
+  $('errors').replaceChildren();
+  const list = [...files];
+  if (!list.length) return;
+  for (const f of list) {
+    try {
+      const j = await api(`/api/home/photos?name=${encodeURIComponent(f.name)}`, { method: 'POST', body: f, headers: { 'Content-Type': 'application/octet-stream' } });
+      watching.set(j.job.id, f.name);
+      if (list.length === 1) autoOpen = j.job.id;
+    } catch (e) { showError(f.name, e.message); }
+  }
+  await refresh();
+  watch();
+}
+
+async function openSession(name) {
+  try { const j = await api('/api/home/open', { method: 'POST', body: JSON.stringify({ session: name }), headers: { 'Content-Type': 'application/json' } }); location.href = j.url; }
+  catch (e) { showError(name, e.message); }
+}
+
+$('choose').addEventListener('click', () => $('file').click());
+$('file').addEventListener('change', (e) => { addPhotos(e.target.files); e.target.value = ''; });
+$('sample').addEventListener('click', async () => {
+  $('errors').replaceChildren();
+  try { const j = await api('/api/home/photos?sample=1', { method: 'POST' }); watching.set(j.job.id, j.job.filename); autoOpen = j.job.id; await refresh(); watch(); }
+  catch (e) { showError('sample', e.message); }
+});
+const drop = $('drop');
+for (const ev of ['dragenter', 'dragover']) window.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); });
+for (const ev of ['dragleave', 'drop']) window.addEventListener(ev, (e) => { e.preventDefault(); if (ev === 'drop' || !e.relatedTarget) drop.classList.remove('over'); });
+window.addEventListener('drop', (e) => { if (e.dataTransfer && e.dataTransfer.files.length) addPhotos(e.dataTransfer.files); });
+$('quit').addEventListener('click', async () => {
+  stopped = true;
+  try { await api('/api/home/quit', { method: 'POST' }); } catch (e) { /* it may stop before it answers */ }
+  $('main').hidden = true; $('main').style.display = 'none'; $('stopped').hidden = false;
+});
+
+(async () => {
+  const j = await refresh();
+  if (j && j.jobs.length) { for (const job of j.jobs) watching.set(job.id, job.filename); watch(); }
+})();
+</script>
+</body>
+</html>

@@ -19,6 +19,12 @@ from scipy import ndimage as ndi
 
 from biomorphic.session import rgb_to_lab
 
+try:  # HEIC/HEIF, the iPhone camera's default format; Pillow reads it once this plugin is registered
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+except ImportError:  # pragma: no cover - optional at import time; such a photo then fails as unreadable
+    pass
+
 DEFAULTS = {
     "working_width": 1800,         # max width of the working copy (px); the source is never upscaled
     "crop_margin_frac": 0.03,      # crop margin around the figure box, as a fraction of max(box w, box h)

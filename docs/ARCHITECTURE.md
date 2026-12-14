@@ -28,7 +28,9 @@ biomorphic/
   version.py            PIPELINE_VERSION
   session.py            Session, MergeTree, level label maps, manual groups, region stats   (shared core)
   tiles.py              cut_tile(), png encode/decode helpers                                 (shared core)
-  cli.py                argparse front door: ingest | serve | verify | library | sheet | pairs
+  cli.py                argparse front door: start | install-icon | ingest | serve | verify | library | sheet | pairs
+  launcher.py           start(): one background server per home directory + open the browser; install_icon():
+                        the Desktop icon (macOS .app bundle, Windows shortcut, Linux .desktop entry)
   pipeline/
     run.py              run_pipeline(photo, out_dir, params) -> Path   (orchestrates the steps below)
     ingest.py           EXIF orientation, figure box, crop with margin, working copy, paper/figure mask
@@ -47,7 +49,11 @@ biomorphic/
     render.py           view-time render modes: original, greyscale, outline, remap (keyed off mean Lab)
   server/
     app.py              stdlib ThreadingHTTPServer, JSON API, serves static/
+    studio.py           the home screen's logic: the sessions of a home directory, the queue that turns an added
+                        photo into a session (no HTTP in it)
     static/index.html   the page: the reel's eight stages (vanilla JS + canvas, no build step, touch-first)
+    static/home.html    the home screen: add a photo, list of drawings, quit
+    static/icon*        the app icon (icon.svg is the source; PNGs for the Desktop icon, the manifest and iOS)
     static/*.woff2      the reel's typefaces, Syne and Recursive (latin subsets, OFL; notice in FONTS-LICENSE.txt)
   verify/
     run.py              run_verify(photo, map_png, out_dir, ...) -> report
@@ -141,7 +147,7 @@ tiles.encode_png(rgba) -> bytes ; tiles.decode_png(bytes) -> rgba ; tiles.sha256
 Order: ingest → ink (+ gap bridges) → axis → fold → oversegment → complete faint lines → oversegment again (when
 lines were added) → leaf pairing → mirror-consistent merge → write session. Each step is a pure function on arrays that returns arrays/dicts; `run.py` wires them and writes files. Every threshold is a named parameter with a default and lands in `session.json["params"]`.
 
-- **ingest**: orient by EXIF; estimate paper from the image border; figure = largest connected component of (dark OR chroma-above-paper) after closing, holes filled; crop with margin; downscale so width ≤ `working_width` (default 1800, never upscale); optional deskew by the axis angle (only if |angle| > 0.3°).
+- **ingest**: read the photo (JPEG, PNG, ... and HEIC through `pillow-heif`); orient by EXIF; estimate paper from the image border; figure = largest connected component of (dark OR chroma-above-paper) after closing, holes filled; crop with margin; downscale so width ≤ `working_width` (default 1800, never upscale); optional deskew by the axis angle (only if |angle| > 0.3°).
 - **ink**: ink = dark AND colourless in Lab relative to the paper (navy pencil has chroma; ink does not). Remove specks, close 1-px gaps. Report the median ink half-thickness (`t0`) for cost normalisation.
 - **axis**: candidate vertical axes x in the middle ~60% of the figure box (and small angles, e.g. −3…3° in 0.5° steps) scored by the IoU of the figure mask with its reflection (and/or correlation of the ink mask). Returns x, angle, score, mirrored-mask IoU.
 - **oversegment**: markers = connected components of (figure AND NOT ink) with area ≥ speck floor; elevation = distance-to-non-ink inside ink (ridge on the centre line); `skimage.segmentation.watershed(elevation, markers, mask=figure)`; every figure pixel gets a label (assign stragglers to the nearest region). Result: `fragments`, N leaves. Optionally extra seeds inside large cells (off by default).
@@ -213,7 +219,8 @@ CREATE TRIGGER provenance_immutable BEFORE UPDATE ON provenance BEGIN SELECT RAI
 
 ```
 GET  /                                 index.html
-GET  /static/<name>                    the page's fonts (woff2) and their licence notice
+GET  /static/<name>                    the pages' fonts (woff2) with their licence notice, the icon files and the web-app
+                                        manifest
 GET  /api/session                      {"meta": session.json, "groups": [...], "library": Library.summary() + "tile_count"
                                         (null when the library is unavailable), "library_dir": ..., "n_leaves": N,
                                         "figure_box": [x, y, w, h], "figure_area": px, "axis_curve": [[y, x], ...] (the
@@ -250,6 +257,39 @@ GET  /api/tiles/<id>.png?mode=original|greyscale|outline|remap
 POST /api/tiles/<id>/tags   {"add": "wing"} | {"remove": "wing"}        -> {"id", "tags": [...]}
 POST /api/tiles/<id>/name   {"name": "C3"}                              -> tile
 ```
+
+### Home screen (`biomorphic start`)
+
+`biomorphic start [--home .] [--port 8765] [--lan] [--no-browser] [--foreground]` serves the same routes plus a
+home screen over one home directory: `photos/` (photos as added), `work/` (one session directory per photo) and
+`library/`. `make_studio_server(home)` builds it; `server.studio` is a `Studio`, `server.state` is None until a
+drawing is opened and is replaced when another one is. Without `--foreground` the command starts the server as a
+detached process (log in `work/server.log`), waits until it answers and opens the browser; when a server for the
+same home already answers it only opens the browser. `biomorphic serve` has no home screen (these routes are 404).
+
+```
+GET  /home                             home.html
+GET  /                                 302 to /home while no drawing is open (the other review routes answer 409)
+GET  /api/home                         {"app": "biomorphic-composer", "home": dir, "sessions": [{"name","filename","sha256",
+                                        "created_at","n_fragments","mirror_iou","low_symmetry","thumb_url","current",
+                                        "n_tiles"}] newest first, "jobs": [job, ...] waiting or running, "library":
+                                        {"n_tiles","n_sources"} | null, "lan_url": the address for a phone (only with
+                                        --lan), "has_sample": the sample can be offered (no drawings yet), "max_photo_mb"}
+GET  /api/home/sessions/<name>/thumb.png   the session's working copy, 360 px tall
+POST /api/home/photos?name=<file name>     body = the photo's bytes -> {"job": job}. Stored as photos/<safe name>, then
+                                        the pipeline runs on one worker thread into work/.building-<id>, renamed to
+                                        work/<safe name> when complete. A photo whose bytes already have a session
+                                        answers with a `done` job for it. `?sample=1` adds samples/IMG_2295.jpeg
+GET  /api/home/jobs/<id>               {"job": {"id","filename","session","status": "queued" | "running" | "done" |
+                                        "failed","error","note","seconds"}}; a failed photo is removed from photos/
+POST /api/home/open {"session": name}  -> {"session", "url": "/"}: that session becomes `server.state`
+POST /api/home/quit                    stops the server
+```
+
+The three POSTs refuse a request whose `Origin` is another site (403). A request body over 64 MB is refused unread
+(413). `GET /api/session` carries `"studio": bool`, which shows the page's home button. One session is open at a
+time for every browser on the server. The page sends its session id as `X-Session` with every POST; when another
+drawing has been opened since, the answer is 409 `{"error", "stale": true}` and the page reloads onto it.
 
 A `tile` is `{"id","name","png_url","side","pair_tile_id","pair_iou","pair_name" (library listing only),"area_px","width",
 "height","created_at","members","composite","tags","source": {"sha256","filename","stem"},"session_id","level_index",

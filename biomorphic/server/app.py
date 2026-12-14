@@ -7,6 +7,9 @@ because `Session` caches are plain dicts. Static files (the self-contained page)
 
     serve(session_dir, library_dir, host, port)   blocks until Ctrl-C
     make_server(...) -> ReviewServer              for tests (port 0 = pick a free port)
+    make_studio_server(home, ...) -> ReviewServer the same server with a home screen (`biomorphic start`): no
+                                                  session at first, `/home` lists the drawings under `home/work`,
+                                                  takes new photos and switches `server.state` between sessions
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import numpy as np
 
 from biomorphic import tiles as tile_utils
+from biomorphic.server.studio import MAX_PHOTO_BYTES, Studio, StudioError, lan_address
 from biomorphic.session import GROUP_ID_BASE, Session
 
 log = logging.getLogger("biomorphic.server")
@@ -40,10 +44,11 @@ AXIS_CURVE_POINTS = 160                           # samples of the axis-search c
 THUMB_HEIGHT = 240
 RENDER_MODES = ("original", "greyscale", "outline", "remap")
 TILE_ID_RE = re.compile(r"^(?P<stem>.+)-(?P<session>[0-9a-f]{8})-L(?P<level>\d+)-r(?P<region>\d+)$")
+MAX_BODY_BYTES = MAX_PHOTO_BYTES                  # the largest request body read: an uploaded photo
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
                  ".css": "text/css; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml",
                  ".json": "application/json", ".ico": "image/x-icon", ".txt": "text/plain; charset=utf-8",
-                 ".woff2": "font/woff2"}
+                 ".woff2": "font/woff2", ".webmanifest": "application/manifest+json"}
 # Demo palette for `?mode=remap` when the caller gives none: the reel's cool -> warm recolour
 # (blues -> brick red, teal -> red-orange, mint -> ochre, grey -> warm grey), in CIE Lab.
 DEMO_PALETTE = [
@@ -638,8 +643,32 @@ def boundary_overlay(label_map: np.ndarray, rgba: tuple[int, int, int, int] = BO
 class ReviewServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
-    state: ReviewState
+    state: ReviewState | None                     # None only with a studio, before a drawing is opened
+    studio: Studio | None = None                  # the home screen (`biomorphic start`); None for `biomorphic serve`
     quiet: bool = False
+    lan: bool = False
+
+    def open_session(self, name: str) -> ReviewState:
+        """Make the studio's session `name` the one the review routes serve (a no-op when it already is)."""
+        assert self.studio is not None
+        d = self.studio.session_dir(name)
+        cur = self.state
+        if cur is None or cur.session_dir.resolve() != d.resolve():
+            self.state = ReviewState(d, self.studio.library_dir)
+        return self.state
+
+    def home_library(self) -> Any:
+        """The library the home screen counts tiles in: the open session's, else one opened for the home screen."""
+        if self.state is not None:
+            return self.state.library
+        if getattr(self, "_home_library", None) is None:
+            try:
+                from biomorphic.library.db import Library
+                self._home_library = Library.open(self.studio.library_dir)
+            except Exception as exc:  # noqa: BLE001 - the home screen works without tile counts
+                log.warning("library unavailable: %s", exc)
+                return None
+        return self._home_library
 
     @property
     def url(self) -> str:
@@ -668,7 +697,14 @@ class ReviewHandler(BaseHTTPRequestHandler):
         query = parse_qs(parts.query)
         # read the whole body up front: a 404/405 answered with the body still unread would leave those bytes
         # to be parsed as the next request on a kept-alive connection
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length > MAX_BODY_BYTES:
+            self.close_connection = True          # the body stays unread, so this connection cannot be reused
+            self._json({"error": f"larger than {MAX_BODY_BYTES // (1024 * 1024)} MB"}, 413)
+            return
         self._raw_body = self.rfile.read(length) if length > 0 else b""
         try:
             for route_method, pattern, handler in ROUTES:
@@ -677,10 +713,24 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     continue
                 if route_method != method:
                     raise ApiError(405, f"{method} not allowed on {path}")
+                home_route = handler.__name__.startswith("h_")
+                if home_route and self.server.studio is None:
+                    raise ApiError(404, f"no route {path}")
+                if not home_route and self.server.state is None and handler is not ReviewHandler.r_static:
+                    if handler is ReviewHandler.r_index:
+                        self._redirect("/home")
+                        return
+                    raise ApiError(409, "no drawing is open: choose one on the home screen")
+                if not home_route and method == "POST" and self.server.studio is not None:
+                    # a review tab left open while another drawing was opened must not write into that one
+                    sent = self.headers.get("X-Session")
+                    if sent and sent != self.server.state.session.meta.get("session_id"):
+                        self._json({"error": "another drawing is open now: reload this page", "stale": True}, 409)
+                        return
                 handler(self, m, query)
                 return
             raise ApiError(404, f"no route {path}")
-        except ApiError as exc:
+        except (ApiError, StudioError) as exc:
             self._json({"error": exc.message}, exc.status)
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -714,6 +764,22 @@ class ReviewHandler(BaseHTTPRequestHandler):
     def _json(self, obj: Any, status: int = 200) -> None:
         self._send(json.dumps(obj).encode("utf-8"), "application/json", status)
 
+    def _redirect(self, location: str) -> None:
+        try:
+            self.send_response(302)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _same_origin(self) -> None:
+        """Refuse a home-screen write that another website's page sent (a browser names that site in Origin)."""
+        origin = self.headers.get("Origin")
+        if origin and urlsplit(origin).netloc != (self.headers.get("Host") or ""):
+            raise ApiError(403, "cross-site request refused")
+
     def _png(self, data: bytes) -> None:
         self._send(data, "image/png")
 
@@ -736,7 +802,45 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     # ---- api -----------------------------------------------------------------------------
     def r_session(self, m: re.Match, q: dict) -> None:
-        self._json(self.server.state.session_json())
+        self._json({**self.server.state.session_json(), "studio": self.server.studio is not None})
+
+    # ---- home screen (only with a studio) --------------------------------------------------
+    def h_page(self, m: re.Match, q: dict) -> None:
+        self._static("home.html")
+
+    def h_home(self, m: re.Match, q: dict) -> None:
+        srv, lan_url = self.server, None
+        if srv.lan:
+            addr = lan_address()
+            lan_url = f"http://{addr}:{srv.server_address[1]}/home" if addr else None
+        current = srv.state.session_dir.name if srv.state is not None else None
+        self._json(srv.studio.home_json(current=current, library=srv.home_library(), lan_url=lan_url))
+
+    def h_thumb(self, m: re.Match, q: dict) -> None:
+        self._png(self.server.studio.thumb_png(m["name"]))
+
+    def h_add_photo(self, m: re.Match, q: dict) -> None:
+        """The request body is the photo's bytes; `?name=` is its file name. `?sample=1` adds the bundled sample."""
+        self._same_origin()
+        studio = self.server.studio
+        if (q.get("sample") or [""])[0]:
+            job = studio.add_file(studio.home / "samples" / "IMG_2295.jpeg")
+        else:
+            job = studio.add_photo((q.get("name") or ["photo.jpg"])[0], getattr(self, "_raw_body", b""))
+        self._json({"job": studio.job(job["id"])})
+
+    def h_job(self, m: re.Match, q: dict) -> None:
+        self._json({"job": self.server.studio.job(m["id"])})
+
+    def h_open(self, m: re.Match, q: dict) -> None:
+        self._same_origin()
+        state = self.server.open_session(str(self._body().get("session") or ""))
+        self._json({"session": state.session_dir.name, "url": "/"})
+
+    def h_quit(self, m: re.Match, q: dict) -> None:
+        self._same_origin()
+        self._json({"ok": True})
+        threading.Thread(target=self.server.shutdown, daemon=True).start()
 
     def r_working(self, m: re.Match, q: dict) -> None:
         self._png(self.server.state.working_png())
@@ -803,6 +907,13 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
 
 ROUTES: list[tuple[str, re.Pattern, Callable]] = [
+    ("GET", re.compile(r"^/home$"), ReviewHandler.h_page),
+    ("GET", re.compile(r"^/api/home$"), ReviewHandler.h_home),
+    ("GET", re.compile(r"^/api/home/sessions/(?P<name>[^/]+)/thumb\.png$"), ReviewHandler.h_thumb),
+    ("POST", re.compile(r"^/api/home/photos$"), ReviewHandler.h_add_photo),
+    ("GET", re.compile(r"^/api/home/jobs/(?P<id>[0-9a-f]+)$"), ReviewHandler.h_job),
+    ("POST", re.compile(r"^/api/home/open$"), ReviewHandler.h_open),
+    ("POST", re.compile(r"^/api/home/quit$"), ReviewHandler.h_quit),
     ("GET", re.compile(r"^/$"), ReviewHandler.r_index),
     ("GET", re.compile(r"^/index\.html$"), ReviewHandler.r_index),
     ("GET", re.compile(r"^/static/(?P<name>[^/]+)$"), ReviewHandler.r_static),
@@ -837,6 +948,20 @@ def make_server(session_dir: Path | str, library_dir: Path | str, host: str = "1
     server = ReviewServer((host, port), ReviewHandler)
     server.state = state
     server.quiet = quiet
+    return server
+
+
+def make_studio_server(home: Path | str, host: str = "127.0.0.1", port: int = 8765, *, quiet: bool = False,
+                       pipeline: Any = None) -> ReviewServer:
+    """Build (but do not run) the server with a home screen over `home` (photos/, work/, library/).
+
+    No session is open at first: `/` redirects to `/home`. `pipeline` replaces `run_pipeline` (tests).
+    """
+    server = ReviewServer((host, port), ReviewHandler)
+    server.state = None
+    server.studio = Studio(home, pipeline=pipeline)
+    server.quiet = quiet
+    server.lan = host not in ("127.0.0.1", "localhost", "::1")
     return server
 
 

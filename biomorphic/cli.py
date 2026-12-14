@@ -24,6 +24,21 @@ def _add_serve(sub: argparse._SubParsersAction) -> None:
     p.add_argument("--port", type=int, default=8765)
 
 
+def _add_start(sub: argparse._SubParsersAction) -> None:
+    p = sub.add_parser("start", help="open the app: the home screen in your browser (add photos, pick a drawing)")
+    p.add_argument("--home", type=Path, default=Path("."),
+                   help="folder that holds photos/, work/ and library/ (default: the current folder)")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--lan", action="store_true",
+                   help="also reachable from a phone or tablet on the same network (anyone on it can use the app)")
+    p.add_argument("--no-browser", action="store_true", help="do not open a browser window")
+    p.add_argument("--foreground", action="store_true", help="run in this terminal until Ctrl-C instead of in the background")
+    i = sub.add_parser("install-icon", help="put an icon that starts the app on the desktop")
+    i.add_argument("--home", type=Path, default=Path("."))
+    i.add_argument("--lan", action="store_true", help="the icon starts the app reachable from the local network")
+    i.add_argument("--dest", type=Path, default=None, help="folder for the icon (default: the Desktop)")
+
+
 def _add_verify(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("verify", help="run the pipeline on a sample and write the verification report")
     p.add_argument("photo", type=Path)
@@ -62,7 +77,7 @@ def _add_pairs(sub: argparse._SubParsersAction) -> None:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="biomorphic", description="Biomorphic Composer V1")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for add in (_add_ingest, _add_serve, _add_verify, _add_library, _add_sheet, _add_pairs):
+    for add in (_add_start, _add_ingest, _add_serve, _add_verify, _add_library, _add_sheet, _add_pairs):
         add(sub)
     return ap
 
@@ -85,6 +100,14 @@ def _parse_params(items: list[str]) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.cmd == "start":
+        from biomorphic.launcher import start
+        return start(args.home, port=args.port, lan=args.lan, browser=not args.no_browser, foreground=args.foreground)
+    if args.cmd == "install-icon":
+        from biomorphic.launcher import install_icon
+        for path in install_icon(args.home, lan=args.lan, dest=args.dest):
+            print(f"icon written to {path}")
+        return 0
     if args.cmd == "ingest":
         from biomorphic.pipeline.run import run_pipeline
         params = _parse_params(args.param)
